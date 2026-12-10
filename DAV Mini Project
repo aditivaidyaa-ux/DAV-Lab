@@ -1,0 +1,518 @@
+# ============================================================
+# HOSTEL ELECTRICITY CONSUMPTION ANALYSIS AND
+# ABNORMAL USAGE DETECTION
+# Interactive Dashboard using Google Colab
+# ============================================================
+
+# STEP 1: INSTALL AND IMPORT LIBRARIES
+
+!pip install -q pandas numpy plotly ipywidgets
+
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+import ipywidgets as widgets
+
+from IPython.display import display, HTML, clear_output
+from google.colab import output, files
+
+output.enable_custom_widget_manager()
+
+print("Libraries imported successfully!")
+
+
+# STEP 2: GENERATE SAMPLE DATASET
+
+np.random.seed(42)
+
+dates = pd.date_range("2026-11-01", periods=30)
+
+blocks = ["A", "B", "C"]
+times = ["Morning", "Afternoon", "Evening", "Night"]
+
+rooms = []
+
+for block in blocks:
+    for room in range(101, 111):
+        rooms.append({
+            "Hostel_Block": block,
+            "Room_Number": room,
+            "Occupancy": np.random.randint(1, 5)
+        })
+
+room_df = pd.DataFrame(rooms)
+
+df = pd.MultiIndex.from_product(
+    [dates, room_df.index, times],
+    names=["Date", "Room_Index", "Time"]
+).to_frame(index=False)
+
+df = df.merge(
+    room_df,
+    left_on="Room_Index",
+    right_index=True
+)
+
+df.drop(columns=["Room_Index"], inplace=True)
+
+temperature = pd.DataFrame({
+    "Date": dates,
+    "Temperature": np.random.randint(23, 36, len(dates))
+})
+
+df = df.merge(temperature, on="Date")
+
+time_factor = {
+    "Morning": 1.0,
+    "Afternoon": 0.9,
+    "Evening": 1.5,
+    "Night": 0.8
+}
+
+base = (
+    1.0
+    + df["Occupancy"] * 0.55
+    + (df["Temperature"] - 25) * 0.04
+)
+
+df["Units_Consumed"] = (
+    base * df["Time"].map(time_factor)
+    + np.random.normal(0, 0.35, len(df))
+)
+
+df["Units_Consumed"] = df["Units_Consumed"].clip(lower=0.5)
+
+# Introduce abnormal readings
+anomaly_indices = np.random.choice(
+    df.index,
+    size=45,
+    replace=False
+)
+
+df.loc[anomaly_indices, "Units_Consumed"] += np.random.uniform(
+    10, 18, len(anomaly_indices)
+)
+
+df["Units_Consumed"] = df["Units_Consumed"].round(2)
+
+print("\nDataset generated successfully!")
+print("Total records:", len(df))
+
+display(df.head())
+
+
+# STEP 3: DATA EXPLORATION
+
+print("\nDATASET INFORMATION")
+df.info()
+
+print("\nSTATISTICAL SUMMARY")
+display(df.describe())
+
+print("\nMISSING VALUES")
+print(df.isnull().sum())
+
+print("\nDUPLICATE RECORDS")
+print(df.duplicated().sum())
+
+
+# STEP 4: DATA CLEANING
+
+df = df.drop_duplicates()
+df = df.dropna()
+
+df["Date"] = pd.to_datetime(df["Date"])
+
+df = df[df["Units_Consumed"] >= 0].copy()
+
+print("\nData cleaning completed!")
+print("Remaining records:", len(df))
+
+
+# STEP 5: ABNORMAL USAGE DETECTION USING IQR
+
+Q1 = df["Units_Consumed"].quantile(0.25)
+Q3 = df["Units_Consumed"].quantile(0.75)
+
+IQR = Q3 - Q1
+
+lower_limit = Q1 - 1.5 * IQR
+upper_limit = Q3 + 1.5 * IQR
+
+df["Usage_Status"] = np.where(
+    (df["Units_Consumed"] < lower_limit) |
+    (df["Units_Consumed"] > upper_limit),
+    "Abnormal",
+    "Normal"
+)
+
+print("\nIQR ANALYSIS")
+print("Q1:", round(Q1, 2))
+print("Q3:", round(Q3, 2))
+print("IQR:", round(IQR, 2))
+print("Lower Limit:", round(lower_limit, 2))
+print("Upper Limit:", round(upper_limit, 2))
+
+print("\nUsage Classification")
+print(df["Usage_Status"].value_counts())
+
+
+# STEP 6: INTERACTIVE DASHBOARD FILTERS
+
+block_filter = widgets.Dropdown(
+    options=["All Blocks", "A", "B", "C"],
+    value="All Blocks",
+    description="Block:"
+)
+
+time_filter = widgets.Dropdown(
+    options=["All Times", "Morning", "Afternoon",
+             "Evening", "Night"],
+    value="All Times",
+    description="Time:"
+)
+
+start_date = widgets.DatePicker(
+    description="Start Date:",
+    value=df["Date"].min().date()
+)
+
+end_date = widgets.DatePicker(
+    description="End Date:",
+    value=df["Date"].max().date()
+)
+
+dashboard_output = widgets.Output()
+
+
+# STEP 7: DASHBOARD FUNCTION
+
+def update_dashboard(block, time, start, end):
+
+    with dashboard_output:
+        clear_output(wait=True)
+
+        if start is None or end is None or start > end:
+            print("Please select a valid date range.")
+            return
+
+        # Apply filters
+        filtered = df[
+            (df["Date"] >= pd.Timestamp(start)) &
+            (df["Date"] <= pd.Timestamp(end))
+        ].copy()
+
+        if block != "All Blocks":
+            filtered = filtered[
+                filtered["Hostel_Block"] == block
+            ]
+
+        if time != "All Times":
+            filtered = filtered[
+                filtered["Time"] == time
+            ]
+
+        if filtered.empty:
+            print("No records available for selected filters.")
+            return
+
+        # Calculate statistics
+        total = filtered["Units_Consumed"].sum()
+        average = filtered["Units_Consumed"].mean()
+        maximum = filtered["Units_Consumed"].max()
+        minimum = filtered["Units_Consumed"].min()
+
+        abnormal = (
+            filtered["Usage_Status"] == "Abnormal"
+        ).sum()
+
+        normal = (
+            filtered["Usage_Status"] == "Normal"
+        ).sum()
+
+        # Dashboard heading
+        display(HTML("""
+        <div style="
+            background:linear-gradient(120deg,#10243a,#176b87);
+            padding:25px;
+            border-radius:12px;
+            color:white;
+            text-align:center;">
+            <h1>HOSTEL ENERGY MONITOR</h1>
+            <h3>Electricity Consumption & Abnormal Usage Detection</h3>
+            <p>Interactive Data Analytics Dashboard</p>
+        </div>
+        """))
+
+        # KPI cards
+        card_style = """
+        display:inline-block;
+        width:21%;
+        min-width:140px;
+        margin:5px;
+        padding:15px;
+        border-radius:12px;
+        background:#172B40;
+        color:white;
+        text-align:center;
+        """
+
+        cards = f"""
+        <div style="display:flex;flex-wrap:wrap;
+        justify-content:center;">
+
+        <div style="{card_style}">
+            <h4>Total Consumption</h4>
+            <h2>{total:.2f}</h2>
+            <p>kWh</p>
+        </div>
+
+        <div style="{card_style}">
+            <h4>Average Consumption</h4>
+            <h2>{average:.2f}</h2>
+            <p>kWh per record</p>
+        </div>
+
+        <div style="{card_style}">
+            <h4>Maximum Consumption</h4>
+            <h2>{maximum:.2f}</h2>
+            <p>kWh</p>
+        </div>
+
+        <div style="{card_style}">
+            <h4>Abnormal Records</h4>
+            <h2 style="color:#FFB74D;">{abnormal}</h2>
+            <p>Flagged readings</p>
+        </div>
+
+        </div>
+        """
+
+        display(HTML(cards))
+
+        print("TOTAL RECORDS:", len(filtered))
+        print("NORMAL RECORDS:", normal)
+        print("ABNORMAL RECORDS:", abnormal)
+        print("MINIMUM CONSUMPTION:", round(minimum, 2), "kWh")
+
+        # GRAPH 1: DAILY CONSUMPTION
+
+        daily = (
+            filtered.groupby("Date")["Units_Consumed"]
+            .sum()
+            .reset_index()
+        )
+
+        fig1 = px.line(
+            daily,
+            x="Date",
+            y="Units_Consumed",
+            markers=True,
+            title="Daily Electricity Consumption",
+            template="plotly_white"
+        )
+
+        fig1.update_traces(line=dict(width=3))
+        fig1.update_layout(
+            height=420,
+            xaxis_title="Date",
+            yaxis_title="Consumption (kWh)"
+        )
+
+        display(fig1)
+
+        # GRAPH 2: BLOCK-WISE CONSUMPTION
+
+        block_data = (
+            filtered.groupby("Hostel_Block")["Units_Consumed"]
+            .sum()
+            .reset_index()
+        )
+
+        fig2 = px.bar(
+            block_data,
+            x="Hostel_Block",
+            y="Units_Consumed",
+            color="Hostel_Block",
+            title="Block-wise Electricity Consumption",
+            template="plotly_white",
+            text_auto=".1f"
+        )
+
+        fig2.update_layout(
+            height=420,
+            xaxis_title="Hostel Block",
+            yaxis_title="Total Consumption (kWh)"
+        )
+
+        display(fig2)
+
+        # GRAPH 3: NORMAL VS ABNORMAL USAGE
+
+        status_data = (
+            filtered["Usage_Status"]
+            .value_counts()
+            .reset_index()
+        )
+
+        status_data.columns = ["Status", "Count"]
+
+        fig3 = px.pie(
+            status_data,
+            names="Status",
+            values="Count",
+            hole=0.45,
+            title="Normal vs Abnormal Usage",
+            color="Status",
+            color_discrete_map={
+                "Normal": "#2196F3",
+                "Abnormal": "#EF5350"
+            }
+        )
+
+        fig3.update_layout(height=420)
+
+        display(fig3)
+
+        # GRAPH 4: TIME-WISE CONSUMPTION
+
+        time_data = (
+            filtered.groupby("Time")["Units_Consumed"]
+            .mean()
+            .reindex(["Morning", "Afternoon",
+                      "Evening", "Night"])
+            .reset_index()
+        )
+
+        fig4 = px.bar(
+            time_data,
+            x="Time",
+            y="Units_Consumed",
+            color="Time",
+            title="Average Electricity Consumption by Time",
+            template="plotly_white"
+        )
+
+        fig4.update_layout(
+            height=420,
+            xaxis_title="Time Period",
+            yaxis_title="Average Consumption (kWh)"
+        )
+
+        display(fig4)
+
+        # GRAPH 5: ROOM-WISE ABNORMAL USAGE
+
+        room_data = filtered.copy()
+
+        room_data["Room_Label"] = (
+            room_data["Hostel_Block"] + "-" +
+            room_data["Room_Number"].astype(str)
+        )
+
+        fig5 = px.scatter(
+            room_data,
+            x="Room_Label",
+            y="Units_Consumed",
+            color="Usage_Status",
+            hover_data=[
+                "Date",
+                "Time",
+                "Hostel_Block",
+                "Room_Number",
+                "Occupancy"
+            ],
+            title="Room-wise Abnormal Electricity Usage",
+            template="plotly_white",
+            color_discrete_map={
+                "Normal": "#2196F3",
+                "Abnormal": "#EF5350"
+            }
+        )
+
+        fig5.update_layout(
+            height=500,
+            xaxis_title="Hostel Room",
+            yaxis_title="Consumption (kWh)"
+        )
+
+        display(fig5)
+
+        # ABNORMAL USAGE TABLE
+
+        print("\nABNORMAL ELECTRICITY USAGE DETAILS")
+
+        abnormal_data = filtered[
+            filtered["Usage_Status"] == "Abnormal"
+        ][[
+            "Date",
+            "Hostel_Block",
+            "Room_Number",
+            "Occupancy",
+            "Time",
+            "Units_Consumed",
+            "Usage_Status"
+        ]].sort_values(
+            "Units_Consumed",
+            ascending=False
+        )
+
+        if abnormal_data.empty:
+            print("No abnormal usage detected.")
+        else:
+            display(abnormal_data.head(20))
+
+        print("\nDashboard updated successfully!")
+
+
+# STEP 8: CONNECT FILTERS TO DASHBOARD
+
+dashboard_controls = widgets.interactive_output(
+    update_dashboard,
+    {
+        "block": block_filter,
+        "time": time_filter,
+        "start": start_date,
+        "end": end_date
+    }
+)
+
+filter_box = widgets.VBox([
+    widgets.HTML("""
+        <h2 style="color:#2196F3;">
+        DASHBOARD FILTERS
+        </h2>
+    """),
+    widgets.HBox([block_filter, time_filter]),
+    widgets.HBox([start_date, end_date])
+])
+
+display(filter_box)
+display(dashboard_output)
+
+
+# STEP 9: DOWNLOAD COMPLETE DATASET
+
+df.to_csv(
+    "Hostel_Electricity_Analysis.csv",
+    index=False
+)
+
+print("\nComplete dataset prepared!")
+
+
+# STEP 10: DOWNLOAD ABNORMAL USAGE REPORT
+
+abnormal_records = df[
+    df["Usage_Status"] == "Abnormal"
+].copy()
+
+abnormal_records.to_csv(
+    "Abnormal_Electricity_Records.csv",
+    index=False
+)
+
+print("Abnormal records:", len(abnormal_records))
+
+print("\nPROJECT COMPLETED SUCCESSFULLY!")
